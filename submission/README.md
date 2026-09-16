@@ -1,9 +1,16 @@
 # Competition Submission Container (Phase D)
 
+**Image:** `belal0066/asuf1tenth_roboracer_api:2026-iros-practice`
+
 This builds the image submitted to the competition organizers. It is built
-`FROM autodriveecosystem/autodrive_roboracer_api:<tag>` (the official
-AutoDRIVE Devkit container, per rules §3.1) with only the ASUF1tenth race
-stack packages added on top — nothing inside the base image is modified.
+`FROM autodriveecosystem/autodrive_roboracer_api:2026-iros-practice` (the
+official AutoDRIVE Devkit container, per rules §3.1) with only the
+ASUF1tenth race stack packages added on top — nothing inside the base
+image is modified.
+
+Per rules §3.1, only this devkit/API image is submitted — the AutoDRIVE
+*simulator* container (`autodrive_roboracer_sim`) is never built, tagged,
+or pushed as part of this submission.
 
 All launch logic lives in [`autodrive_devkit.sh`](./autodrive_devkit.sh),
 which is the container's `ENTRYPOINT`. It auto-launches the full stack the
@@ -15,7 +22,7 @@ session for rosbag recording or `rqtgraph` inspection (§2.3).
 ## Build
 
 ```bash
-docker build --tag <TEAM_USERNAME>/<IMAGE_NAME>:<TAG> -f submission/Dockerfile .
+docker build --tag belal0066/asuf1tenth_roboracer_api:2026-iros-practice -f submission/Dockerfile .
 ```
 
 Run this from the repo root (build context = whole repo, since the
@@ -29,7 +36,7 @@ docker run --name asuf1tenth_api --rm -it \
   --network=host --ipc=host \
   -v /tmp/.X11-unix:/tmp/.X11-unix:rw --env DISPLAY \
   --privileged --gpus all \
-  <TEAM_USERNAME>/<IMAGE_NAME>:<TAG>
+  belal0066/asuf1tenth_roboracer_api:2026-iros-practice
 ```
 
 No `--entrypoint /bin/bash` override is needed or should be used — the
@@ -69,5 +76,5 @@ docker cp asuf1tenth_api:/home/autodrive_devkit/rosgraph.png .
 
 ```bash
 docker login
-docker push <TEAM_USERNAME>/<IMAGE_NAME>:<TAG>
+docker push belal0066/asuf1tenth_roboracer_api:2026-iros-practice
 ```

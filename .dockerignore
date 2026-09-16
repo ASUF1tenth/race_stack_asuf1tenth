@@ -9,5 +9,11 @@ log/
 **/log/
 autodrive_devkit/autodrive_simulator/
 autodrive_devkit/graphics/
+
+# sensors/vesc is a stale duplicate of base_system/drivers/vesc (same
+# package names: vesc, vesc_ackermann, vesc_driver, vesc_msgs) - having
+# both in the workspace breaks rosdep/colcon with duplicate-package errors.
+# base_system/drivers/vesc is the one actually wired into f1tenth_stack bringup.
+sensors/
 **/__pycache__/
 *.pyc
