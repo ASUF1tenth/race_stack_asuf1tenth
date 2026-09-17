@@ -4,10 +4,14 @@
 Not part of the competition submission image. Run inside the devkit
 container alongside a race (via `docker cp` + a second `docker exec`
 shell), in parallel with `ros2 bag record -a`. Subscribes to the
-AutoDRIVE bridge's raw lap/collision topics and, at startup, reads the
-current pure-pursuit/speed-scaling tunables directly off disk so every
-row in the output CSV is a self-contained (config, result) sample —
-multiple runs' CSVs can be concatenated for cross-run analysis.
+AutoDRIVE bridge's raw lap/collision topics and, at startup, queries the
+current pure-pursuit/speed-scaling tunables live from the running
+`/sector_tuner` and `/controller` nodes' parameter services (not from the
+YAML files on disk) so every row in the output CSV reflects whatever was
+actually driving the car during this run -- including any
+`ros2 param set` live-tuning override made without touching the YAML.
+Every row is a self-contained (config, result) sample; multiple runs'
+CSVs can be concatenated for cross-run analysis.
 
 Per the competition rules: lap 1 is the warm-up lap and any lap 12 is an
 optional cool-down lap; only laps 2-11 (the 10 race laps) are scored,
@@ -22,9 +26,10 @@ import os
 import sys
 
 import rclpy
-import yaml
 from rclpy.node import Node
 from std_msgs.msg import Int32, Float32
+from rcl_interfaces.srv import GetParameters
+from rcl_interfaces.msg import ParameterType
 
 FIELDNAMES = [
     'run_id', 'row_type', 'lap_number', 'scored', 'lap_time_s',
@@ -42,37 +47,57 @@ DISQUALIFY_AFTER_COLLISIONS = 10
 
 WS = os.environ.get('WS', '/home/autodrive_devkit_ws')
 
+_PARAM_VALUE_GETTERS = {
+    ParameterType.PARAMETER_BOOL: lambda pv: pv.bool_value,
+    ParameterType.PARAMETER_INTEGER: lambda pv: pv.integer_value,
+    ParameterType.PARAMETER_DOUBLE: lambda pv: pv.double_value,
+    ParameterType.PARAMETER_STRING: lambda pv: pv.string_value,
+}
 
-def load_tunables(map_name: str, racecar_version: str) -> dict:
-    repo = os.path.join(WS, 'src', 'race_stack')
-    speed_scaling_path = os.path.join(
-        repo, 'supervisor', 'stack_master', 'maps', map_name, 'speed_scaling.yaml')
-    l1_params_path = os.path.join(
-        repo, 'supervisor', 'stack_master', 'config', racecar_version, 'l1_params.yaml')
 
-    with open(speed_scaling_path) as f:
-        speed_scaling = yaml.safe_load(f)
-    global_speed_limit = speed_scaling['sector_tuner']['ros__parameters']['global_limit']
-
-    with open(l1_params_path) as f:
-        l1_params = yaml.safe_load(f)
-    ctrl_params = l1_params['controller']['ros__parameters']
-
+def _get_live_params(node: Node, remote_node: str, names: list, timeout_sec: float = 10.0) -> dict:
+    """Fetch current parameter values directly from a running node's
+    parameter service (not a YAML file) -- reflects any `ros2 param set`
+    live-tuning override, since those don't touch the on-disk YAML."""
+    client = node.create_client(GetParameters, f'{remote_node}/get_parameters')
+    if not client.wait_for_service(timeout_sec=timeout_sec):
+        raise RuntimeError(
+            f'parameter service {remote_node}/get_parameters not available '
+            f'-- is the race stack actually running?')
+    req = GetParameters.Request()
+    req.names = names
+    future = client.call_async(req)
+    rclpy.spin_until_future_complete(node, future, timeout_sec=timeout_sec)
+    result = future.result()
+    if result is None:
+        raise RuntimeError(f'timed out fetching live parameters from {remote_node}')
     return {
-        'global_speed_limit': global_speed_limit,
-        'm_l1': ctrl_params['m_l1'],
-        'q_l1': ctrl_params['q_l1'],
-        'start_scale_speed': ctrl_params['start_scale_speed'],
-        'downscale_factor': ctrl_params['downscale_factor'],
+        name: _PARAM_VALUE_GETTERS.get(pv.type, lambda _pv: None)(pv)
+        for name, pv in zip(names, result.values)
+    }
+
+
+def load_live_tunables(node: Node) -> dict:
+    sector_vals = _get_live_params(node, '/sector_tuner', ['global_limit'])
+    ctrl_vals = _get_live_params(
+        node, '/controller', ['m_l1', 'q_l1', 'start_scale_speed', 'downscale_factor'])
+    return {
+        'global_speed_limit': sector_vals['global_limit'],
+        'm_l1': ctrl_vals['m_l1'],
+        'q_l1': ctrl_vals['q_l1'],
+        'start_scale_speed': ctrl_vals['start_scale_speed'],
+        'downscale_factor': ctrl_vals['downscale_factor'],
     }
 
 
 class BaselineLogger(Node):
-    def __init__(self, csv_path: str, run_id: str, tunables: dict):
+    def __init__(self, csv_path: str, run_id: str):
         super().__init__('baseline_logger')
         self.csv_path = csv_path
         self.run_id = run_id
-        self.tunables = tunables
+
+        self.get_logger().info('Fetching live tunable values from /sector_tuner and /controller...')
+        self.tunables = load_live_tunables(self)
 
         os.makedirs(os.path.dirname(csv_path) or '.', exist_ok=True)
         self._csv_file = open(csv_path, 'w', newline='')
@@ -89,7 +114,7 @@ class BaselineLogger(Node):
         self.create_subscription(Float32, '/autodrive/roboracer_1/last_lap_time', self._on_last_lap_time, 10)
         self.create_subscription(Int32, '/autodrive/roboracer_1/collision_count', self._on_collision_count, 10)
 
-        self.get_logger().info(f'run_id={run_id} tunables={tunables}')
+        self.get_logger().info(f'run_id={run_id} tunables={self.tunables}')
         self.get_logger().info(f'Logging to {csv_path} — Ctrl+C after the race to write the summary row.')
 
     def _on_last_lap_time(self, msg: Float32):
@@ -175,18 +200,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--csv', default=None,
                          help='Output CSV path (default: submission/tools/runs/run_<run_id>.csv)')
-    parser.add_argument('--map-name', default=os.environ.get('MAP_NAME', 'iros_2026'))
-    parser.add_argument('--racecar-version', default=os.environ.get('RACECAR_VERSION', 'NUC2'))
     args = parser.parse_args()
 
     run_id = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
     csv_path = args.csv or os.path.join(
         WS, 'src', 'race_stack', 'submission', 'tools', 'runs', f'run_{run_id}.csv')
 
-    tunables = load_tunables(args.map_name, args.racecar_version)
-
     rclpy.init()
-    node = BaselineLogger(csv_path, run_id, tunables)
+    node = BaselineLogger(csv_path, run_id)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
