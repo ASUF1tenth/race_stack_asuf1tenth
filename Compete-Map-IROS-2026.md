@@ -42,6 +42,10 @@
 
 ## 9. `feat(state_estimation)` — auto-seed pose from ground truth
 **Problem:** Cartographer's pose bridge is passive — nothing seeds it automatically. Measured a fixed ~6.46m offset from a cold start, and every collision-respawn hit the same blind spot, compounding the error.
+
+![RViz's estimated car pose vs. AutoDRIVE's actual spawn point — same track shape, wrong position](docs/images/localization_Problem.png)
+*RViz (top, red dot) vs. AutoDRIVE Simulator (bottom, blue dot): same track, car placed in the wrong spot — the ~6.46m cold-start offset.*
+
 **Fix:** New node computes a one-time world→map calibration (ground truth vs. the raceline's own start waypoint — not Cartographer's own uncertain pose) and re-publishes the corrected pose to `/initialpose`, at boot and on every collision.
 **Why it works:** Uses a trustworthy, non-circular reference for calibration, and re-anchors after every respawn, not just once. (A separate, deeper scan-matching issue on this map was found afterward — documented, not yet fixed.)
 
@@ -52,8 +56,13 @@
 
 ## 11. Still unresolved: Cartographer can't hold a pose on the new map
 **Problem:** Even after commit 9's fix, Cartographer's own scan-matching drifts several meters within seconds — confirmed with the car completely stationary and its odometry input verified frozen at `(0,0,0)`. So it's not the seed, not bad motion input, not the car actually moving — Cartographer itself can't stay locked on `iros_2026_compete.pbstream`.
+
+![Post-fix test: position now correct, but the pose looked wrong shortly after](docs/images/LP2.png)
+*After the commit-9 fix: position matched AutoDRIVE's actual spawn point, but heading looked off — turned out to be this drift, not a calibration bug.*
 **Status:** Not root-caused. Likely a map-quality issue (sparse/ambiguous features near the spawn point, or a lower-quality mapping run than the practice track's) rather than anything in this branch's fixes.
 **Open options:**
 - Inspect how well the live lidar scan lines up with the loaded map in RViz, sector by sector, to find where matching breaks down.
 - Consider re-mapping `iros_2026_compete` if the map itself is the problem.
 - Build a Follow-The-Gap (FTG) fallback for when localization can't be trusted — not a bolt-on for collision recovery alone, but a genuine reactive/map-independent mode. Note: the existing FTG trigger in `state_machine.py` only fires from `StateType.TRAILING` (opponent-trailing deadlock recovery), which is unreachable in this solo race — a collision- or confidence-triggered FTG mode would be new logic, not a reuse of something already wired up.
+
+
