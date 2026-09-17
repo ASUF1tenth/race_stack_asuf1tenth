@@ -11,7 +11,7 @@ source /home/autodrive_devkit_ws/install/setup.bash
 # from the competition workflow keep working unmodified.
 cd /home/autodrive_devkit
 
-MAP_NAME="${MAP_NAME:-iros_2026}"
+MAP_NAME="${MAP_NAME:-iros_2026_compete}"
 RACECAR_VERSION="${RACECAR_VERSION:-NUC2}"
 CTRL_ALGO="${CTRL_ALGO:-PP}"
 
