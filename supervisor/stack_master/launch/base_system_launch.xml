@@ -45,6 +45,16 @@
   <!-- 2. Launch AutoDRIVE bridge and adapter if in autodrive sim -->
   <group if="$(eval '\'$(var sim)\' in [\'True\', \'true\', \'1\'] and \'$(var sim_type)\' == \'autodrive\'')">
     <include file="$(find-pkg-share f110_autodrive)/launch/autodrive_launch.xml" />
+
+    <!-- Auto-seeds Cartographer's pose from AutoDRIVE ground truth (once at
+         boot, then again on every collision-triggered respawn) via /initialpose,
+         since ground-truth topics only exist in AutoDRIVE sim mode. See
+         ground_truth_pose_seeder.py for why this is needed: Cartographer has
+         no automatic initial-pose alignment and no visibility into the sim's
+         collision-reset teleports. -->
+    <node name="ground_truth_pose_seeder" pkg="state_estimation" exec="ground_truth_pose_seeder" output="screen">
+      <param name="use_sim_time" value="$(var sim)" />
+    </node>
   </group>
 
   <!-- 3. Launch state estimation -->
