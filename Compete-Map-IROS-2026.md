@@ -49,3 +49,11 @@
 **Problem:** A long investigation needed a durable record for handoff.
 **Fix:** Added `whatsgoingon.md`.
 **Why it works:** N/A — documentation, not a code fix.
+
+## 11. Still unresolved: Cartographer can't hold a pose on the new map
+**Problem:** Even after commit 9's fix, Cartographer's own scan-matching drifts several meters within seconds — confirmed with the car completely stationary and its odometry input verified frozen at `(0,0,0)`. So it's not the seed, not bad motion input, not the car actually moving — Cartographer itself can't stay locked on `iros_2026_compete.pbstream`.
+**Status:** Not root-caused. Likely a map-quality issue (sparse/ambiguous features near the spawn point, or a lower-quality mapping run than the practice track's) rather than anything in this branch's fixes.
+**Open options:**
+- Inspect how well the live lidar scan lines up with the loaded map in RViz, sector by sector, to find where matching breaks down.
+- Consider re-mapping `iros_2026_compete` if the map itself is the problem.
+- Build a Follow-The-Gap (FTG) fallback for when localization can't be trusted — not a bolt-on for collision recovery alone, but a genuine reactive/map-independent mode. Note: the existing FTG trigger in `state_machine.py` only fires from `StateType.TRAILING` (opponent-trailing deadlock recovery), which is unreachable in this solo race — a collision- or confidence-triggered FTG mode would be new logic, not a reuse of something already wired up.
