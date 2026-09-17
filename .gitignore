@@ -53,3 +53,6 @@ log/
 .vscode/log
 .vscode/c_cpp_properties.json
 
+# RL tuner checkpoints/logs (model weights, replay buffer, per-run CSVs)
+submission/tools/rl_checkpoint/
+
