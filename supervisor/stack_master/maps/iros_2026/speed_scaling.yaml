@@ -1,10 +1,38 @@
 sector_tuner:
   ros__parameters:
-    global_limit: 0.2
-    n_sectors: 1
+    global_limit: 0.4
+    n_sectors: 5
+    # Sectors derived from the raceline's kappa_radpm (curvature) profile:
+    # 283 waypoints, ~28.2m track. Corners keep the proven-safe 0.2 scaling;
+    # the two genuine straight runs (0 and 1's opposite, i.e. Sector1/3) get
+    # a moderate first bump to 0.35 -- not pushed further until tested live.
     Sector0:
       start: 0
-      end: 283
-      scaling: 0.2
+      end: 44
+      scaling: 0.2 # corner: sharp start turn (kappa up to 0.75) + mild kink
+      only_FTG: false
+      no_FTG: false
+    Sector1:
+      start: 45
+      end: 86
+      scaling: 0.35 # straight
+      only_FTG: false
+      no_FTG: false
+    Sector2:
+      start: 87
+      end: 140
+      scaling: 0.2 # corner: sharpest sustained turn (kappa up to 0.94)
+      only_FTG: false
+      no_FTG: false
+    Sector3:
+      start: 141
+      end: 233
+      scaling: 0.35 # straight (longest, ~1/3 of track)
+      only_FTG: false
+      no_FTG: false
+    Sector4:
+      start: 234
+      end: 282
+      scaling: 0.2 # corner: final turn back to start (kappa up to 1.04)
       only_FTG: false
       no_FTG: false
