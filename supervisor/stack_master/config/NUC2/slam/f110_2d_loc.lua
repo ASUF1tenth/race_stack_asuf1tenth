@@ -6,9 +6,21 @@ options = {
   trajectory_builder = TRAJECTORY_BUILDER,
   map_frame = "map",
   tracking_frame = "base_link",
-  published_frame = "base_link",  --Change to "odom" for REP105 compliance (but worse performance)
-  odom_frame = "odom",
-  provide_odom_frame = false,
+  published_frame = "odom",  -- was "base_link": that made Cartographer publish map->base_link
+    -- directly while autodrive_adapter's kinematic odom ALSO independently publishes
+    -- odom->base_link, giving base_link two competing parents at once. TF requires a
+    -- single parent per frame; any momentary Cartographer publish lag under that setup
+    -- broke the whole map->base_link chain outright ("two or more unconnected trees").
+    -- With provide_odom_frame=false (below), Cartographer publishes exactly one edge,
+    -- map->published_frame, i.e. map->odom here — leaving odom->base_link solely owned
+    -- by autodrive_adapter's kinematic odom, no dual-parent conflict, standard REP105
+    -- map->odom->base_link chain, graceful degradation (stale map->odom offset instead
+    -- of a hard TF break) if Cartographer lags briefly.
+  odom_frame = "odom",  -- unused when provide_odom_frame=false; kept for clarity/parity
+  provide_odom_frame = false,  -- MUST stay false: true would make Cartographer ALSO
+    -- publish odom_frame->published_frame, which is a self-transform ("odom"->"odom")
+    -- since both are set to "odom" above — invalid, gets silently dropped, breaks
+    -- localization entirely (confirmed live: car wouldn't move at all with true here).
   use_odometry = true,
   use_nav_sat = false,
   num_laser_scans = 1,
