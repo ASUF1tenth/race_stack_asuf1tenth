@@ -161,8 +161,16 @@ ekf_filter_node:
         # twist0_nodelay: false
 
         imu0: /sensors/imu/raw
+        # yaw (row2) intentionally false: odom0 already supplies absolute yaw,
+        # and fusing two absolute-yaw sources made the EKF's own diagnostics
+        # report "2 absolute pose inputs detected for YAW... oscillations"
+        # (confirmed live on /diagnostics) -- the EKF's yaw estimate fought
+        # between odom0 and imu0, feeding a wobbly prior into Cartographer's
+        # scan matcher (early_fusion/odom) and degrading localization mid-race.
+        # Per this file's own comment above: let one sensor measure pose
+        # (odom0) and the other measure velocity (imu0's vyaw, row4, kept true).
         imu0_config: [false, false, false,
-                      false,  false,  true,
+                      false,  false,  false,
                       false, false, false,
                       false,  false,  true,
                       false,  false,  false]
