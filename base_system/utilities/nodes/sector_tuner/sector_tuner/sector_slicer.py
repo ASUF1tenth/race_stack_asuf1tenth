@@ -125,7 +125,7 @@ class SectorSlicer(Node):
         
         #Slider stuff
         def update_s(val):
-            idx = int(slider.val) - 1
+            idx = max(0, min(len(s) - 1, int(slider.val)))
             self.glob_slider_s = idx #update the global slider s
             update_map(x=x, y=y, cur_s=idx)
             fig.canvas.draw_idle()
@@ -159,7 +159,7 @@ class SectorSlicer(Node):
                 ax1.scatter(x[self.sector_pnts], y[self.sector_pnts], c='red')
 
         #Matplotlib widgets for GUI
-        slider = Slider(axslider, 'S [m]', 0, len(s), valinit=0, valfmt='%d')
+        slider = Slider(axslider, 'Wpnt idx', 0, len(s) - 1, valinit=0, valfmt='%d')
         slider.on_changed(update_s)
 
         btn_select = Button(axselect, 'Select S')
