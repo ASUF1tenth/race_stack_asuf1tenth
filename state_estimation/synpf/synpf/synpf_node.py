@@ -35,7 +35,7 @@ from scipy.ndimage import distance_transform_edt
 import range_libc
 import tf2_ros
 from ackermann_msgs.msg import AckermannDriveStamped
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TransformStamped
+from geometry_msgs.msg import Pose, PoseArray, PoseStamped, PoseWithCovarianceStamped, TransformStamped
 from nav_msgs.msg import Odometry, OccupancyGrid
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Float32, String
@@ -191,6 +191,8 @@ class SynPF(Node):
         if WpntArray is not None and self.USE_DIR_PRIOR:
             self.create_subscription(WpntArray, '/global_waypoints', self.wpnts_cb, 1)
         self.pose_pub = self.create_publisher(PoseStamped, '/pf/pose', 5)
+        self.cloud_pub = self.create_publisher(PoseArray, '/pf/particles', 1)   # RViz only, see publish_cloud
+        self.cloud_t = 0.0
         self.health_pub = self.create_publisher(Float32, '/localization/health', 5)
         self.status_pub = self.create_publisher(String, '/localization/status', 5)
         self.stop_pub = self.create_publisher(AckermannDriveStamped, '/safety_stop', 5)
@@ -805,12 +807,29 @@ class SynPF(Node):
         ps.pose.position.x, ps.pose.position.y = float(x), float(y)
         ps.pose.orientation.z, ps.pose.orientation.w = math.sin(th / 2), math.cos(th / 2)
         self.pose_pub.publish(ps)
+        self.publish_cloud()
         self.health_pub.publish(Float32(data=self.health))
         self.status_pub.publish(String(data=self.state))
         if self.state == RELOCALIZING and time.monotonic() - self.episode_t < self.RELOC_MAX_STOP:
             stop = AckermannDriveStamped()
             stop.header.stamp = self.get_clock().now().to_msg()
             self.stop_pub.publish(stop)
+
+    def publish_cloud(self):
+        """300 of the particles at 10 Hz for RViz; does nothing unless somebody subscribes."""
+        now = time.monotonic()
+        if now - self.cloud_t < 0.1 or self.cloud_pub.get_subscription_count() == 0:
+            return
+        self.cloud_t = now
+        msg = PoseArray()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = self.odom_stamp
+        for x, y, th in self.particles[::max(1, self.N // 300)]:
+            q = Pose()
+            q.position.x, q.position.y = float(x), float(y)
+            q.orientation.z, q.orientation.w = math.sin(th / 2), math.cos(th / 2)
+            msg.poses.append(q)
+        self.cloud_pub.publish(msg)
 
     def publish_map_odom(self, stamp):
         cx, cy, cth = self.correction
