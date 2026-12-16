@@ -56,6 +56,12 @@ Launch: `base_system_launch.xml ... map_name:=iros_2026_compete_gt loc_algorithm
 and EKF-published `odom→base_link` when SynPF runs. Untested on hardware: see `REAL_CAR_PLAN.md`.
 
 ## Still open
+- **EKF process noise, real car:** `ekf.yaml` still has the low speed/turn-rate noise that made the sim EKF's
+  position slide sideways (19° p90 off its heading at full sim speed; SynPF lost track, Cartographer's error
+  roughly doubled). Fixed in `ekf_autodrive.yaml` (×100, 2026-12-16: 0.8°, no losses in offline replay besides the
+  two simulator resets). On the car SynPF reads the EKF, so check it on a recording with the IMU running.
+  Live sweeps at full simulator speed drive the same with old and ×100 noise: 0 collisions up to the 0.5 cap,
+  2 at 0.6 with either. (The simulator sometimes runs at half real-time speed, where 0.6 is collision-free.)
 - **Sim time:** the bridge stamps wall time. Fixing it would let the IMU back in.
 - **Along-track offset:** up to ±0.28 m on the long compete straight.
 - **Kidnap detector:** fires occasionally without a reset (brief stop, correct relocalization).
