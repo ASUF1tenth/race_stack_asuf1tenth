@@ -12,11 +12,32 @@ Accompanying this repository, a paper titled *ForzaETH Race Stack - Scaled Auton
 - Baysian Optimization
 - CPU Usage Measurements
 - Car2Car Syncing
-- SynPF integration
+- ~~SynPF integration~~ (added in this fork, see [below](#asu-f1tenth-changes-in-this-fork))
 - Scan Alignment
 - System Identification
 
 **Note:** In general the ROS 2 stack is significantly less tested and explored than the ROS 1 version!
+
+## ASU F1TENTH changes in this fork
+
+This fork adapts the stack to the [AutoDRIVE](https://autodrive-ecosystem.github.io) RoboRacer simulator for the IROS 2026 race (practice and compete tracks). The main changes are in state estimation; the full guide is in the [State Estimation README](./state_estimation/README.md).
+
+| Change | What it does | More |
+|---|---|---|
+| **SynPF localization** | Particle filter ported from ForzaETH's ROS 1 stack, with relocalization over the whole track after simulator resets. Select it with `loc_algorithm:=synpf`; Cartographer stays the default. | [`synpf`](./state_estimation/synpf/README.md) |
+| **Accurate maps** | Cartographer mapping config for the simulator (2.7–4.4 cm median wall error, was 10–11 cm on average), scripts to save and score maps, and race maps with racelines. | [mapping tools](./state_estimation/tools/README.md) |
+| **Odometry and EKF** | Wheel odometry rebuilt from raw encoder travel; a separate simulator EKF config (`ekf_autodrive.yaml`). The car's `ekf.yaml` is unchanged. | [work summary](./state_estimation/docs/WORK_SUMMARY.md) |
+| **Localization watchdog** | `carstate_node` stops the car through `/safety_stop` when the pose is missing or older than 0.5 s. Also active on the real car. | [State Estimation README](./state_estimation/README.md) |
+| **Launcher and demo** | `race.sh` starts the stack and the Windows simulator and connects them; `demo.sh` maps the track live, then races on that map. | [`tools/race`](./state_estimation/tools/race) |
+
+Changes outside state estimation, which can be rolled back separately:
+- Simulator steering scale `max_steer_rad` 0.4189 → 0.5236 (`f110_autodrive/launch/autodrive_launch.xml`)
+- Simulator-only controller settings in `stack_master/config/AUTODRIVE/`, with a shorter Pure Pursuit lookahead
+- Laps shorter than 5 s are ignored (`lap_analyser`)
+
+The `state_estimation` package now lives in `state_estimation/state_estimation/`; its package and launch file names are the same.
+
+**Status:** in the simulator the car races both tracks on SynPF without collisions up to speed cap 0.5 (the team limit is 0.2), with a median position error of 3–6 cm. **Nothing has been tested on the real car yet**: follow the [real-car test plan](./state_estimation/docs/REAL_CAR_PLAN.md) first.
 
 ## Installation
 
@@ -35,9 +56,22 @@ Or check out our [video playlist on Youtube](https://www.youtube.com/playlist?li
 
 **Note:** Click on the thumbnails to watch the videos.
 
+For the AutoDRIVE simulator on Windows with WSL, follow [this setup guide](./state_estimation/docs/SETUP.md) instead.
+
 ## Getting started
 
 After installation, the car (or the simulation environment) is ready to be tested. For examples on how to run the different modules on the car, refer to the [`stack_master` README](./supervisor/stack_master/README.md).
+
+### AutoDRIVE simulator
+
+After the [setup](./state_estimation/docs/SETUP.md), one command starts the base system, the simulator and the time trials. `Ctrl+C` stops the stack.
+
+```bash
+~/ws/src/race_stack/state_estimation/tools/race/race.sh --compete   # SynPF on the compete track; without --compete: practice track
+~/ws/src/race_stack/state_estimation/tools/race/race.sh --help      # other maps, localizers and controllers
+```
+
+To start the parts by hand, see [Run it](./state_estimation/README.md#run-it).
 
 ## Contributing
 
@@ -55,6 +89,9 @@ This project would not be possible without the use of multiple great open-source
 - [RangeLibc](https://github.com/kctess5/range_libc)
 - [BayesOpt4ROS](https://github.com/IntelligentControlSystems/bayesopt4ros)
 - [cpu_monitor](https://github.com/alspitz/cpu_monitor)
+- [SynPF](https://github.com/ForzaETH/particle_filter)
+- [robot_localization](https://github.com/cra-ros-pkg/robot_localization)
+- [AutoDRIVE RoboRacer Sim Racing](https://github.com/ASUF1tenth/AutoDRIVE-RoboRacer-Sim-Racing)
 
 ### Problems
 If you are having problem with the SIM (no car/scans showing for example), try the setup once again:

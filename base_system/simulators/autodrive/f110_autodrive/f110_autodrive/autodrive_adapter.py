@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+from collections import deque
 import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
@@ -9,6 +10,8 @@ from ackermann_msgs.msg import AckermannDriveStamped
 from geometry_msgs.msg import PoseStamped, Quaternion, TransformStamped
 from std_msgs.msg import Float32
 import tf2_ros
+
+from f110_autodrive.imu_yaw import ImuYaw
 
 try:
     from vesc_msgs.msg import VescImuStamped
@@ -69,6 +72,8 @@ class F110AutoDriveAdapter(Node):
         self.declare_parameter('use_kinematic_odom', True)
         self.declare_parameter('drive_topic', '/drive')
         self.declare_parameter('publish_car_state', False)  # Set to False when state_estimation (carstate_node) is running
+        self.declare_parameter('use_imu_yaw', True)          # heading from the IMU; False: steering angle (old)
+        self.declare_parameter('speed_window', 0.1)  # s; published speed = encoder travel over this window
         self.declare_parameter('watchdog_timeout', 0.2)      # Watchdog timeout threshold in seconds
 
         # Controller tuning parameters
@@ -89,6 +94,8 @@ class F110AutoDriveAdapter(Node):
         self.drive_topic = self.get_parameter('drive_topic').value
         self.publish_car_state = self.get_parameter('publish_car_state').value
         self.watchdog_timeout = self.get_parameter('watchdog_timeout').value
+        self.speed_window = self.get_parameter('speed_window').value
+        self.use_imu_yaw = self.get_parameter('use_imu_yaw').value
 
         self.Kff_lin = self.get_parameter('Kff_lin').value
         self.Kff_quad = self.get_parameter('Kff_quad').value
@@ -115,12 +122,27 @@ class F110AutoDriveAdapter(Node):
         self.last_right_stamp = None
         self.left_wheel_speed = 0.0
         self.right_wheel_speed = 0.0
+        # wheel travel since the last odometry step (m). Integrating encoder *distances* instead of
+        # (latest speed) x dt: the right wheel's speed came from the previous message pair while dt came
+        # from the current left pair, and with jittery bridge stamps (10-55 ms) that overcounted ~3.8 %.
+        self.left_ds = 0.0
+        self.right_ds = 0.0
 
         # Kinematic odometry state variables
         self.odom_x = 0.0
         self.odom_y = 0.0
         self.odom_yaw = 0.0
         self.last_kinematic_time = None
+        self.speed_hist = deque()        # (t_start, t_end, ds, dyaw) of recent odometry steps, for the windowed twist
+
+        # IMU heading (see imu_yaw.py): change since the last odometry step, and a continuous heading for the EKF
+        self.imu_yaw = ImuYaw()
+        self.imu_dyaw = 0.0
+        self.imu_dyaw_ok = True
+        self.imu_stamp = None            # s, last IMU message
+        self.imu_heading = 0.0
+        self.imu_hist = deque()          # (t_start, t_end, dyaw), for the windowed turn rate
+        self.pending_stamp = None        # encoder stamp waiting for the IMU message of the same simulator frame
 
         # Common subscriptions from AutoDRIVE
         self.lidar_sub = self.create_subscription(
@@ -222,26 +244,45 @@ class F110AutoDriveAdapter(Node):
         dt = (Time.from_msg(stamp) - Time.from_msg(last_stamp)).nanoseconds / 1e9
         if dt <= 0.0 or dt > 0.5:
             return None
-        d_theta = unwrap_delta(current_angle - last_angle)
+        d_theta = current_angle - last_angle     # AutoDRIVE encoder angles are cumulative (not wrapped)
         return (d_theta / dt) * self.wheel_radius
+
+    def _encoder_distance(self, angle, last_angle):
+        """Wheel travel since the previous encoder message. The angles are cumulative, so the raw difference is
+        used: wrapping it to +-pi (0.18 m of travel) lost up to ~1 m whenever the ROS side stalled for 0.3-0.7 s
+        and messages were dropped (seen every 20-40 s on the compete track). A jump of more than 3 m is taken
+        as an encoder reset and ignored."""
+        if last_angle is None:
+            return 0.0
+        d = (angle - last_angle) * self.wheel_radius
+        return d if abs(d) < 3.0 else 0.0
 
     def left_encoder_callback(self, msg: JointState):
         if not msg.position:
             return
         angle = msg.position[0]
         speed = self._compute_wheel_speed(angle, msg.header.stamp, self.last_left_angle, self.last_left_stamp)
+        self.left_ds += self._encoder_distance(angle, self.last_left_angle)
         self.last_left_angle = angle
         self.last_left_stamp = msg.header.stamp
 
         if speed is not None:
             self.left_wheel_speed = speed
-            self.update_kinematic_odometry(msg.header.stamp)
+            if self.pending_stamp is not None:       # its IMU message never came
+                self.update_kinematic_odometry(self.pending_stamp)
+                self.pending_stamp = None
+            t = Time.from_msg(msg.header.stamp).nanoseconds / 1e9
+            if self.use_imu_yaw and self.imu_stamp is not None and -0.3 < self.imu_stamp - t < 0.0:
+                self.pending_stamp = msg.header.stamp  # imu_callback finishes the step
+            else:
+                self.update_kinematic_odometry(msg.header.stamp)
 
     def right_encoder_callback(self, msg: JointState):
         if not msg.position:
             return
         angle = msg.position[0]
         speed = self._compute_wheel_speed(angle, msg.header.stamp, self.last_right_angle, self.last_right_stamp)
+        self.right_ds += self._encoder_distance(angle, self.last_right_angle)
         self.last_right_angle = angle
         self.last_right_stamp = msg.header.stamp
 
@@ -262,20 +303,45 @@ class F110AutoDriveAdapter(Node):
                 dt = 0.0
         self.last_kinematic_time = time_now
 
-        # Average rear wheel speed
-        v = 0.5 * (self.left_wheel_speed + self.right_wheel_speed)
+        # Travel of the rear axle centre since the last step: mean of both wheels' encoder distances
+        ds = 0.5 * (self.left_ds + self.right_ds)
+        self.left_ds = self.right_ds = 0.0
+        # Published speed: encoder travel over the last speed_window seconds. ds/dt of a single step is right on
+        # average only when weighted by its own dt; consumers (the EKF) hold the latest value until the next
+        # message, and the bridge delivers in bursts (a short step after a long one), so per-step speeds spiked
+        # (up to 12 m/s at 2 m/s) and integrated to +9..11 % distance. Over 100 ms: within 1 %.
+        if dt > 0.0:
+            t_end = time_now.nanoseconds / 1e9
+            self.speed_hist.append((t_end - dt, t_end, ds, 0.0))
+            while len(self.speed_hist) > 1 and t_end - self.speed_hist[1][0] >= self.speed_window:
+                self.speed_hist.popleft()
+            span = t_end - self.speed_hist[0][0]
+            v = sum(h[2] for h in self.speed_hist) / span if span > 0.0 else ds / dt
+        else:
+            v = 0.5 * (self.left_wheel_speed + self.right_wheel_speed)
         self.current_speed = v
 
-        # Angular velocity from Ackermann kinematics: omega_z = (v / L) * tan(steering_angle)
+        # Turn since the last step: from the IMU, or from the steering angle (d_yaw = ds / L * tan(steering)) if the
+        # IMU is off, silent, or just jumped (simulator reset)
+        d_yaw = ds / self.wheelbase * math.tan(self.current_steering_angle)
         omega_z = (v / self.wheelbase) * math.tan(self.current_steering_angle)
+        imu_fresh = self.imu_stamp is not None and abs(self.imu_stamp - time_now.nanoseconds / 1e9) < 0.3
+        if self.use_imu_yaw and imu_fresh:
+            if self.imu_dyaw_ok:
+                d_yaw = self.imu_dyaw
+            if dt > 0.0:
+                self.speed_hist[-1] = self.speed_hist[-1][:3] + (d_yaw,)
+                span = self.speed_hist[-1][1] - self.speed_hist[0][0]
+                omega_z = sum(h[3] for h in self.speed_hist) / span if span > 0.0 else 0.0
+        self.imu_dyaw, self.imu_dyaw_ok = 0.0, True
 
         if dt > 0.0:
-            self.odom_yaw += omega_z * dt
+            # midpoint heading for the translation
+            self.odom_x += ds * math.cos(self.odom_yaw + 0.5 * d_yaw)
+            self.odom_y += ds * math.sin(self.odom_yaw + 0.5 * d_yaw)
+            self.odom_yaw += d_yaw
             # Normalize yaw to [-pi, pi]
             self.odom_yaw = math.atan2(math.sin(self.odom_yaw), math.cos(self.odom_yaw))
-
-            self.odom_x += v * math.cos(self.odom_yaw) * dt
-            self.odom_y += v * math.sin(self.odom_yaw) * dt
 
         # Construct kinematic odometry message
         odom_msg = Odometry()
@@ -355,6 +421,8 @@ class F110AutoDriveAdapter(Node):
     def imu_callback(self, msg: Imu):
         # Forward standard IMU data with frame_id remapped to 'imu_link' (isolated from autodrive_bridge TF)
         msg.header.frame_id = 'imu_link'
+        if self.use_imu_yaw:
+            self.correct_imu(msg)
         self.imu_pub_ekf.publish(msg)
         self.imu_pub_ctrl.publish(msg)
 
@@ -374,6 +442,33 @@ class F110AutoDriveAdapter(Node):
             vesc_imu_msg.imu.orientation = msg.orientation
 
             self.vesc_imu_pub.publish(vesc_imu_msg)
+
+    def correct_imu(self, msg: Imu):
+        """Make the IMU message consistent with its wall-time stamp: turn rate = heading change per real second over
+        speed_window, and a heading that starts at 0 and has no jump at a simulator reset. Roll/pitch rates and
+        accelerations stay as the simulator sends them (per simulated second)."""
+        stamp = Time.from_msg(msg.header.stamp).nanoseconds / 1e9
+        _, _, yaw = euler_from_quaternion(msg.orientation)
+        d_yaw, ok = self.imu_yaw.update(stamp, yaw, msg.angular_velocity.z)
+        if not ok:
+            self.get_logger().info('IMU heading jumped without turning (simulator reset): jump ignored')
+        self.imu_dyaw += d_yaw
+        self.imu_dyaw_ok = self.imu_dyaw_ok and ok
+        last, self.imu_stamp = self.imu_stamp, stamp
+        self.imu_heading += d_yaw
+        if last is None or not 0.0 < stamp - last < 0.5:
+            self.imu_hist.clear()
+            msg.angular_velocity.z = 0.0
+        else:
+            self.imu_hist.append((last, stamp, d_yaw))
+            while len(self.imu_hist) > 1 and stamp - self.imu_hist[1][0] >= self.speed_window:
+                self.imu_hist.popleft()
+            msg.angular_velocity.z = sum(h[2] for h in self.imu_hist) / (stamp - self.imu_hist[0][0])
+        msg.orientation = quaternion_from_euler(0.0, 0.0, self.imu_heading)
+
+        if self.pending_stamp is not None:           # the encoders of this frame are in: finish the odometry step
+            pending, self.pending_stamp = self.pending_stamp, None
+            self.update_kinematic_odometry(pending)
 
     def drive_callback(self, msg: AckermannDriveStamped):
         self.last_drive_time = self.get_clock().now()
