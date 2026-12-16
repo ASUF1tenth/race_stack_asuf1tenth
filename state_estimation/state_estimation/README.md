@@ -1,7 +1,8 @@
 # state_estimation package
 > Original documentation of the EKF and Cartographer setup. For the current AutoDRIVE stack (SynPF, odometry,
-> watchdog), what changed and what is left to improve, see [`../README.md`](../README.md). Note: on this branch
-> `config/ekf.yaml` fuses odometry velocities only and has the IMU disabled (see the comments in that file).
+> watchdog), what changed and what is left to improve, see [`../README.md`](../README.md). The
+> parameters below are those of the real car (`config/ekf.yaml`, unchanged). The AutoDRIVE simulator uses
+> `config/ekf_autodrive.yaml`: odometry velocities only, IMU off, higher process noise.
 
 ![State Estimation Architecture](../misc/state_estimation_arch.png)
 
@@ -66,7 +67,7 @@ $$
 
 ## Localization ##
 
-With the ROS2 race-stack, you can currently only use Google's *cartographer* localization framework outlined [here](https://google-cartographer-ros.readthedocs.io/en/latest/) [see our paper for reference]. 
+Two localizers are available: SynPF (`loc_algorithm:=synpf`, see [`../synpf/README.md`](../synpf/README.md)) and, by default, Google's *cartographer* localization framework, described here and outlined [here](https://google-cartographer-ros.readthedocs.io/en/latest/) [see our paper for reference]. 
 
 The localization package is launched via the aformentioned main state estimation launch file located under `state_estimation/launch/state_estimation_launch.xml`. 
 

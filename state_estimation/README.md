@@ -3,9 +3,10 @@
 Everything that tells the car where it is: wheel odometry fusion, localization against a prebuilt map, and
 the `car_state` aggregator that the planners and controllers read.
 
-On the AutoDRIVE simulator (IROS 2026) the recommended setup is **SynPF on the `_gt` maps**. With it the car
-races both IROS tracks with no collisions and about 4 cm median localization error. Cartographer is still
-available and is the default for the real car.
+On the AutoDRIVE simulator (IROS 2026) the recommended setup is **Cartographer for mapping and SynPF for
+localization**. With it the car races both IROS tracks without collisions at the team's speed cap (0.2) and up to
+0.5, with a median localization error of 3–6 cm. Cartographer localization is still available and is the default
+(`loc_algorithm:=slam`), also on the real car. Nothing here has been tested on the real car yet.
 
 ![State Estimation Architecture](./misc/state_estimation_arch.png)
 *(The diagram above shows the original Cartographer pipeline. The current AutoDRIVE pipeline is drawn below.)*
@@ -16,8 +17,8 @@ available and is the default for the real car.
 |---|---|
 | `state_estimation/` | ROS 2 package `state_estimation`: main launch file, EKF config, `carstate_node`, the Cartographer initial-pose bridge, and the ground-truth seeder (debug only). Original documentation of the EKF and Cartographer parameters: [`state_estimation/README.md`](state_estimation/README.md). |
 | `synpf/` | ROS 2 package `synpf`: particle-filter localization (port of ForzaETH's SynPF plus relocalization). See [`synpf/README.md`](synpf/README.md). |
-| `tools/` | Diagnostics and offline map tools (not built: `COLCON_IGNORE`). See [`tools/README.md`](tools/README.md). |
-| `docs/` | [`WORK_SUMMARY.md`](docs/WORK_SUMMARY.md): the problems found, how they were fixed and what each fix gained. |
+| `tools/` | Diagnostics and offline map tools (not built: `COLCON_IGNORE`). See [`tools/README.md`](tools/README.md). `tools/race/` has the launcher and the live demo. |
+| `docs/` | [`SETUP.md`](docs/SETUP.md): new machine. [`WORK_SUMMARY.md`](docs/WORK_SUMMARY.md): problems found, fixes and what each gained. [`REAL_CAR_PLAN.md`](docs/REAL_CAR_PLAN.md): test plan for the car. [`results/`](docs/results/README.md): map scores and speed sweeps. |
 | `misc/` | Architecture image. |
 
 Related files outside this folder (they are state-estimation inputs or configs, kept where the repo expects them):
@@ -26,6 +27,8 @@ Related files outside this folder (they are state-estimation inputs or configs, 
 |---|---|
 | `base_system/simulators/autodrive/f110_autodrive/` | AutoDRIVE adapter: publishes `/scan`, wheel odometry `/odom` and `odom→base_link` from encoders and steering. Wheelbase, wheel radius and steering scale are set in `launch/autodrive_launch.xml`. |
 | `supervisor/stack_master/maps/iros_2026_gt`, `iros_2026_compete_gt` | Accurate maps for SynPF (2–3 cm wall error), with racelines regenerated on them. |
+| `supervisor/stack_master/maps/carto_live_compete`, `carto_practice` | Race maps built by Cartographer, without ground truth, with racelines. |
+| `supervisor/stack_master/config/AUTODRIVE/f110_2d.lua` | Cartographer mapping config for the simulator. |
 | `supervisor/stack_master/config/AUTODRIVE/f110_2d_loc.lua` | Cartographer localization config for the simulator (`map→odom`). |
 | `supervisor/stack_master/config/NUC2/slam/f110_2d_loc.lua` | Cartographer localization config for the real car (upstream, unchanged). |
 | `supervisor/stack_master/config/mux.yaml` | `safety_stop` mux input (priority 200), used by the localization watchdog and by SynPF while it relocalizes. |
@@ -39,8 +42,9 @@ AutoDRIVE simulator ──Socket.IO──► autodrive_bridge ──► f110_aut
                                                          │                               from encoders + steering)
                                                          ▼
                         EKF (robot_localization, 50 Hz: vx + yaw rate from /odom; IMU off)
+                        ──► /early_fusion/odom (car state speed, Cartographer; SynPF reads /odom)
                                                          │
-          map_server (_gt map) ──► SynPF ──► TF map→odom, /localization/health, /localization/status,
+          map_server (race map) ─► SynPF ──► TF map→odom, /localization/health, /localization/status,
                                      │        /safety_stop while relocalizing
                                      ▼
                         carstate_node ──► /car_state/odom, /car_state/pose, frenet state
@@ -62,9 +66,13 @@ AutoDRIVE simulator ──Socket.IO──► autodrive_bridge ──► f110_aut
     still (skipped when odometry is stale);
   - learned checkpoints and online odometry-scale learning exist but are **off** (see `synpf_params.yaml` for
     the reasons).
-- **Maps**: `_gt` maps were built offline from scans paired with simulator ground truth in practice sessions.
-  Nothing reads ground truth at race time. **Check that the IROS rules allow maps made this way**; if not, the
-  same builder can take poses from a slow SynPF run instead.
+- **EKF** (`ekf_autodrive.yaml`): the process noise for speed and turn rate is 100× the car's values. With the
+  low values the EKF position slid sideways (19° p90 off its heading at full simulator speed, now 0.8°). SynPF lost
+  track on that odometry, and Cartographer's median error was about twice as large. **The car's `ekf.yaml` still has
+  the low values** and SynPF reads the EKF there, so check this on a car recording first.
+- **Maps**: the `carto_*` maps come from Cartographer alone. The `_gt` maps were built offline from scans paired with simulator ground truth in practice sessions.
+  Nothing reads ground truth at race time. **Check that the IROS rules allow maps made this way**; if not, race
+  on the `carto_*` maps.
 
 ### Run it
 
@@ -77,7 +85,28 @@ ros2 launch stack_master time_trials_launch.xml racecar_version:=NUC2 ctrl_algo:
 ```
 
 `loc_algorithm` defaults to `slam` (Cartographer). Cartographer needs the original maps (`iros_2026`,
-`iros_2026_compete`), because the `_gt` maps have no `.pbstream`.
+`iros_2026_compete`), because the other maps in the repo have no `.pbstream`.
+
+Or start everything, including the Windows simulator, with one script:
+
+```bash
+state_estimation/tools/race/race.sh --compete                            # SynPF on the _gt compete map
+state_estimation/tools/race/race.sh --compete --map carto_live_compete   # SynPF on the Cartographer map
+state_estimation/tools/race/demo.sh                                      # live demo: map the track, then race on that map
+```
+
+### Map a new track
+
+1. Start mapping: `ros2 launch stack_master mapping_launch.xml map_name:=NAME` (in the simulator add `sim:=true
+   sim_type:=autodrive`), and drive 3–4 laps.
+2. Stop the car, then save with `tools/map_building/save_carto_map.sh NAME`. It runs Cartographer's final
+   optimization, which the `global_planner` save button skips.
+3. Generate the raceline: `tools/map_building/gen_raceline_dir.sh NAME OLD_MAP 0.5`, where `OLD_MAP` is an existing
+   map with the same driving direction. Run `fix_sectors.py NAME` (same folder), then
+   rebuild `stack_master` so the new map is installed.
+
+In the simulator, `demo.sh slam` does all of this by itself. Testing configs on recordings and scoring maps:
+[`tools/README.md`](tools/README.md).
 
 **Simulator vs real car.** `state_estimation_launch.xml` picks the configs from `sim` / `sim_type`:
 
@@ -117,6 +146,23 @@ simulator, so the whole simulation stalls with it. Monitor with one long-lived n
 | Pose jitter beyond odometry, p99 | 20–23 cm | **3–5 cm** |
 | Checkpoint resets relocalized correctly | rarely | **all** |
 
+**Speed caps above 0.2** (SynPF on `carto_live_compete`, simulator at full real-time speed, 100 s per cap):
+0 collisions from 0.2 to 0.5 and 2 at 0.6, with a median error of about 6 cm at every cap. The simulator sometimes
+runs at about half real-time speed, where 0.6 was also collision-free, so check that before comparing runs.
+
+**SynPF vs Cartographer localization** (same recorded compete race, caps 0.2–0.6, same odometry for both, one replay
+per row):
+
+| Odometry | Cartographer median / p90 | SynPF median / p90 |
+|---|---|---|
+| Wheel (`/odom`) | 8.6 / 44.8 cm | **5.7 / 12.6 cm** |
+| EKF (`/early_fusion/odom`, current noise) | 6.4 / 19.1 cm | 6.6 / **14.5 cm** |
+
+SynPF also finds the car again after a simulator reset; Cartographer did not in any of our recordings.
+
+**Map accuracy** (wall error against the ground-truth map, compete track): Cartographer with the new config
+2.7–4.4 cm median and 12–19 cm worst; slam_toolbox 3.3–3.6 cm and 13–76 cm; the upstream map 10 cm and 44 cm.
+
 The full history is in [`docs/WORK_SUMMARY.md`](docs/WORK_SUMMARY.md).
 
 ## What can be improved
@@ -129,7 +175,8 @@ Ordered by expected value:
    consistent.
 2. **Real-car trial.** The configs are split and TF ownership is handled (see "Simulator vs real car"),
    but nothing has run on hardware yet. Follow [`docs/REAL_CAR_PLAN.md`](docs/REAL_CAR_PLAN.md): bag replay, shadow mode,
-   slow laps, speed ramp. Check the `vesc.yaml` wheelbase (0.25 m) against the chassis first.
+   slow laps, speed ramp. Check the `vesc.yaml` wheelbase (0.25 m) against the chassis first, and the EKF process
+   noise (see **EKF** above).
 3. **Along-track observability on long straights.** On the compete bottom straight the 10 m lidar sees mostly
    parallel walls, and the estimate can sit up to ±0.28 m off along the track (cross-track stays at 2–3 cm).
    More beams, extra weight on far-wall beams (`lidar_aspect_ratio`), or a health-based speed cap would help.
@@ -140,8 +187,8 @@ Ordered by expected value:
    15.2 s laps (38 s at 0.2). Above 0.5 the limit is the controller (collisions at 0.6–0.7), not localization.
 5. **Make the bridge robust.** Publish from a separate thread or queue, so DDS discovery can't block the
    simulator lockstep.
-6. **Map provenance.** If ground-truth-built maps aren't allowed, rebuild them with poses from a slow SynPF run.
-   The builder (`tools/map_building/build_gt_map.py`) only needs poses paired with scans.
+6. **Map provenance.** If ground-truth-built maps aren't allowed, race on the Cartographer maps (`carto_*`). Position
+   error is about 2 cm higher on the compete one.
 7. **Online odometry scale.** `odom_scale_online` reads about 1% high (signed travel along the heading over one
    lap). Fix that bias before relying on it to track a load-dependent wheel radius.
 8. **Packaging.** Add the `range_libc` build to `.install_utils` and the Dockerfiles.

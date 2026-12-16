@@ -8,8 +8,8 @@ Lim et al., DATE 2024, arXiv:2401.07658) for the AutoDRIVE IROS 2026 stack, plus
 - `/localization/health` (share of lidar beams agreeing with the map) and `/localization/status`;
 - zero speed on `/safety_stop` while relocalizing (at most `reloc_max_stop_s`).
 
-Select it with `loc_algorithm:=synpf` on `base_system_launch.xml`, with a `_gt` map
-(e.g. `map_name:=iros_2026_compete_gt`). Needs `range_libc`: run `scripts/build_range_libc.sh` once per machine.
+Select it with `loc_algorithm:=synpf` on `base_system_launch.xml`, with an accurate map
+(e.g. `map_name:=iros_2026_compete_gt` or `carto_live_compete`). Needs `range_libc`: run `scripts/build_range_libc.sh` once per machine.
 
 Parameters and the reasons for each non-default value are in `config/synpf_params.yaml`. Overview of the whole
 state estimation stack: [`../README.md`](../README.md).
