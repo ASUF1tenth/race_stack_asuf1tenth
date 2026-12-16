@@ -15,7 +15,7 @@ AutoDRIVE Simulator                     f110_autodrive (this package)           
 | /autodrive/roboracer_1/    | -------> | autodrive_adapter                | -------> | /scan                  |
 |   lidar   (LaserScan)      |  bridge  |   - sensor/odom remapping        | remap    | /odom, /vesc/odom      |
 | /autodrive/roboracer_1/    |          |   - kinematic odometry emulation |          | /sensors/imu/raw       |
-|   odom    (Odometry)       |          |   - IMU forwarding               |          | /vesc/sensors/imu/raw  |
+|   odom    (Odometry)       |          |   - IMU time correction          |          | /vesc/sensors/imu/raw  |
 | /autodrive/roboracer_1/    |          |   - actuator command mapping     |          | /car_state/odom, pose  |
 |   imu     (Imu)            |          |   - closed-loop speed control    |          | /drive                 |
 +----------------------------+          +----------------------------------+          +------------------------+
@@ -34,13 +34,18 @@ Converts the simulator's sensor streams into the race stack's hardware topics:
   `frame_id = odom`, `child_frame_id = base_link`, plus `/car_state/odom` and
   `/car_state/pose` for the stack's car state interface.
 * **IMU**: `/autodrive/roboracer_1/imu` → `/sensors/imu/raw` and
-  `/vesc/sensors/imu/raw` (`sensor_msgs/msg/Imu`, `frame_id = imu`), plus a
+  `/vesc/sensors/imu/raw` (`sensor_msgs/msg/Imu`, `frame_id = imu_link`), plus a
   synthesized `vesc_msgs/msg/VescImuStamped` on `/sensors/imu` when `vesc_msgs`
-  is available.
+  is available. The simulator's gyro is in rad per *simulated* second while messages carry
+  wall time, so gyro × time overcounts the turn by up to 2×. With `use_imu_yaw` (default on) the
+  adapter publishes the heading from the *change* of the IMU orientation (`imu_yaw.py`; starts at 0,
+  ignores the jump at a simulator reset) and the yaw rate per real second. Roll and pitch are set to 0;
+  accelerations and roll/pitch rates are passed on uncorrected.
 
 ### Kinematic Odometry Emulation (`use_kinematic_odom`)
 Emulates `vesc_to_odom_node` by integrating a bicycle model using the
-simulator's forward speed and the commanded steering angle:
+wheel encoder travel. The heading comes from the IMU (`use_imu_yaw`, default on), or from the
+steering angle if it is off or the IMU is silent:
 
 $$\omega_z = \frac{v}{L}\tan(\delta),\quad x_{k+1} = x_k + v\cos(\theta)\,\Delta t,\quad \theta_{k+1} = \theta_k + \omega_z\,\Delta t$$
 

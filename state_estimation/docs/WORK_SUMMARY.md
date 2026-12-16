@@ -22,7 +22,7 @@ speed limit.
 |---|---|---|---|---|
 | 1 | Pose jumped, TF tree broke | `base_link` had two parents: Cartographer published `map→base_link` while the adapter published `odom→base_link` | Cartographer publishes `map→odom` (`f110_2d_loc.lua`) | Practice lap 218 s → 82 s |
 | 2 | Wobbly heading | EKF fused absolute yaw from both odometry and IMU, and was worse than its own input | EKF fuses velocities only, at 50 Hz (was 15) | Heading error per segment 4.8° → 3.8° |
-| 3 | IMU heading wrong (0.9–1.8× truth) | Gyro is per simulated second, but stamps are wall time, and real-time factor is 0.5–1.0 | IMU disabled in the EKF | Removed a varying heading bias |
+| 3 | IMU heading wrong (0.9–1.8× truth) | Gyro is per simulated second, but stamps are wall time, and real-time factor is 0.5–1.0 | IMU first disabled in the EKF; since 2026-12-16 the adapter takes the heading from the change of the IMU orientation (`imu_yaw.py`) and the EKF fuses it | EKF heading error over 10 s, p90, live: 6.3° → 0.5° |
 | 4 | Cartographer corrections jumped up to 1 m, drifted while parked | `max_range` 25 m on a 10 m lidar; scan-matcher weights halved; odometry weights 0 | `max_range` 9.9, default matcher weights, odometry weights 1e5 | Jumps over 1 m: 52 → 0 per minute; parked drift 18 → 7 cm |
 | 5 | Car drove blind after a localizer crash | No watchdog | Cartographer and SynPF respawn; `carstate_node` stops the car via `/safety_stop` if the pose is more than 0.5 s old | Stops within 1 s, resumes after respawn |
 | 6 | Cartographer could not recover from checkpoint resets (46–94 resets per 90 s) | Pose-graph SLAM has no global relocalization | **New SynPF package** (ForzaETH port) with whole-track relocalization, reset detection without ground truth, and race-direction and raceline-window priors | Practice: 46 → 0 resets per 90 s; error 0.45 → 0.19 m |
@@ -37,7 +37,7 @@ speed limit.
 
 ## Final stack
 `AutoDRIVE → bridge → f110_autodrive adapter (scan + encoder kinematic odometry, R 0.0588, L 0.339) → EKF
-(vx + yaw rate, 50 Hz, IMU off) → SynPF on the _gt map (map→odom, health, relocalization) → carstate_node
+(vx + yaw rate from /odom, yaw + yaw rate from the IMU, 50 Hz) → SynPF on the _gt map (map→odom, health, relocalization) → carstate_node
 (+ watchdog) → Pure Pursuit → ackermann_mux (safety_stop priority 200) → bridge`
 
 Launch: `base_system_launch.xml ... map_name:=iros_2026_compete_gt loc_algorithm:=synpf`. Run
@@ -62,7 +62,13 @@ and EKF-published `odom→base_link` when SynPF runs. Untested on hardware: see 
   two simulator resets). On the car SynPF reads the EKF, so check it on a recording with the IMU running.
   Live sweeps at full simulator speed drive the same with old and ×100 noise: 0 collisions up to the 0.5 cap,
   2 at 0.6 with either. (The simulator sometimes runs at half real-time speed, where 0.6 is collision-free.)
-- **Sim time:** the bridge stamps wall time. Fixing it would let the IMU back in.
+- **Sim time:** the bridge stamps wall time. IMU heading and yaw rate are corrected in the adapter (2026-12-16);
+  accelerations are not. The live sweep with the IMU on drove the same as before: 0 collisions up to the 0.5 cap,
+  2 at 0.6, 5.7–6.1 cm median SynPF error. The simulator's IMU heading is exact, which a real IMU is not.
+  Cartographer re-tested offline, old vs new odometry: maps equally good (4 recordings, 2.2-2.6 cm median wall error);
+  localization on the EKF the same or slightly better (half-speed race, 2 replays each: p90 18 -> 16 cm).
+- **Cartographer localization can start in the wrong place and stay lost** on either odometry: 8 of 40 replayed race
+  starts with the old, 7 of 40 with the new. SynPF found the car in all 80. Cartographer is still the default localizer.
 - **Along-track offset:** up to ±0.28 m on the long compete straight.
 - **Kidnap detector:** fires occasionally without a reset (brief stop, correct relocalization).
 - **Map rules:** confirm with the IROS rules that maps built from ground truth are allowed.

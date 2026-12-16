@@ -4,6 +4,7 @@
   <arg name="wheelbase" default="0.339" description="Effective wheelbase for kinematic yaw: 0.339 m measured on both IROS 2026 tracks (GT positions + steering feedback, diagnostics/yaw_check.py). Was 0.324 (yaw rate ~5% high)." />
   <arg name="wheel_radius" default="0.0588" description="Encoder-implied wheel radius: raw encoder distance was 1.028-1.034 x ground truth with 0.0606 on both IROS tracks (Phase 3, diagnostics/odom_profile_an.py, 4 runs), so 0.0606/1.031. Phase 1 had 0.0606 (odom_check.py), the original default was 0.059. SynPF learns the remaining scale online." />
   <arg name="use_kinematic_odom" default="True" />
+  <arg name="use_imu_yaw" default="True" description="Heading of /odom and /sensors/imu/raw from the change of the IMU orientation, which is right at any simulator speed (see imu_yaw.py). False: heading from the steering angle, IMU forwarded as the simulator sends it; then also remove imu0 from ekf_autodrive.yaml, because the raw gyro is wrong in wall time." />
   <arg name="drive_topic" default="/ackermann_cmd" />
   <arg name="watchdog_timeout" default="0.2" />
   <arg name="Kff_lin" default="0.04" />
@@ -27,6 +28,7 @@
     <param name="wheelbase" value="$(var wheelbase)" />
     <param name="wheel_radius" value="$(var wheel_radius)" />
     <param name="use_kinematic_odom" value="$(var use_kinematic_odom)" />
+    <param name="use_imu_yaw" value="$(var use_imu_yaw)" />
     <param name="drive_topic" value="$(var drive_topic)" />
     <param name="watchdog_timeout" value="$(var watchdog_timeout)" />
     <param name="Kff_lin" value="$(var Kff_lin)" />

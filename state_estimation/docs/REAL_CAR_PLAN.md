@@ -14,7 +14,7 @@ on until they're met.
 |---|---|---|---|
 | `odom→base_link` TF | AutoDRIVE adapter publishes it | **Nobody**: `vesc_to_odom` `publish_tf: false` (`NUC2/vesc.yaml`), EKF `publish_tf: false`, `static_map_to_odom` commented out in `f1tenth_stack/launch/bringup_launch.py` | SynPF publishes `map→odom`, so something must publish `odom→base_link` or `map→base_link` never exists and the watchdog keeps the car stopped |
 | Cartographer output | `map→odom` (branch lua) | Upstream lua: `map→base_link` (`published_frame = "base_link"`) | The branch lua would break Cartographer on the car too: restore it |
-| EKF (`state_estimation/config/ekf.yaml`) | velocity-only, 50 Hz, **IMU off** (sim time-stamp problem) | Upstream: odom yaw + vx, IMU yaw (relative) + yaw rate, 15 Hz | The IMU is fine on the real car: restore it |
+| EKF (`state_estimation/config/ekf.yaml`) | vx + yaw rate from odometry, yaw + yaw rate from the IMU (time-corrected in the adapter, and exact in the simulator), 50 Hz | Upstream: odom yaw + vx, IMU yaw (relative) + yaw rate, 15 Hz | The IMU is fine on the real car: restore it |
 | Wheel odometry | AutoDRIVE encoders | `vesc_to_odom`: motor ERPM (`speed_to_erpm_gain` 4614) + servo command, `wheelbase: .25` | Check the wheelbase against the real chassis; a wrong value scales the yaw rate |
 | Lidar | 10 m, 40 Hz | Hokuyo UST-10LX: 270°, 1081 beams, 40 Hz, 10 m rated; `base_link→laser` x 0.27 m | `max_range: 10.0` fits; SynPF reads the laser offset from TF |
 | Speed | tested at the team's 20% speed limit | up to 5–10 m/s | Untested territory: scan distortion, slip, filter lag |

@@ -2,7 +2,7 @@
 > Original documentation of the EKF and Cartographer setup. For the current AutoDRIVE stack (SynPF, odometry,
 > watchdog), what changed and what is left to improve, see [`../README.md`](../README.md). The
 > parameters below are those of the real car (`config/ekf.yaml`, unchanged). The AutoDRIVE simulator uses
-> `config/ekf_autodrive.yaml`: odometry velocities only, IMU off, higher process noise.
+> `config/ekf_autodrive.yaml`: speed and yaw rate from the odometry, yaw and yaw rate from the corrected IMU, higher process noise.
 
 ![State Estimation Architecture](../misc/state_estimation_arch.png)
 

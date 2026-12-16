@@ -25,7 +25,7 @@ Related files outside this folder (they are state-estimation inputs or configs, 
 
 | Path | Role |
 |---|---|
-| `base_system/simulators/autodrive/f110_autodrive/` | AutoDRIVE adapter: publishes `/scan`, wheel odometry `/odom` and `odom→base_link` from encoders and steering. Wheelbase, wheel radius and steering scale are set in `launch/autodrive_launch.xml`. |
+| `base_system/simulators/autodrive/f110_autodrive/` | AutoDRIVE adapter: publishes `/scan`, wheel odometry `/odom` and `odom→base_link` from encoders and the IMU heading, and the corrected IMU `/sensors/imu/raw`. Wheelbase, wheel radius and steering scale are set in `launch/autodrive_launch.xml`. |
 | `supervisor/stack_master/maps/iros_2026_gt`, `iros_2026_compete_gt` | Accurate maps for SynPF (2–3 cm wall error), with racelines regenerated on them. |
 | `supervisor/stack_master/maps/carto_live_compete`, `carto_practice` | Race maps built by Cartographer, without ground truth, with racelines. |
 | `supervisor/stack_master/config/AUTODRIVE/f110_2d.lua` | Cartographer mapping config for the simulator. |
@@ -39,9 +39,10 @@ Related files outside this folder (they are state-estimation inputs or configs, 
 AutoDRIVE simulator ──Socket.IO──► autodrive_bridge ──► f110_autodrive adapter
                                                          ├─ /scan (laser frame)
                                                          ├─ /odom  + TF odom→base_link   (kinematic odometry
-                                                         │                               from encoders + steering)
+                                                         │                               from encoders + IMU heading)
+                                                         ├─ /sensors/imu/raw (corrected for simulator time)
                                                          ▼
-                        EKF (robot_localization, 50 Hz: vx + yaw rate from /odom; IMU off)
+                        EKF (robot_localization, 50 Hz: vx + yaw rate from /odom, yaw + yaw rate from the IMU)
                         ──► /early_fusion/odom (car state speed, Cartographer; SynPF reads /odom)
                                                          │
           map_server (race map) ─► SynPF ──► TF map→odom, /localization/health, /localization/status,
@@ -55,8 +56,14 @@ AutoDRIVE simulator ──Socket.IO──► autodrive_bridge ──► f110_aut
 ```
 
 - **Wheel odometry** (`autodrive_adapter.py`) integrates the raw cumulative encoder travel (radius 0.0588 m)
-  with a kinematic bicycle model (wheelbase 0.339 m, midpoint heading). It reads within 0.2–0.6% of the true
-  distance.
+  (midpoint heading). It reads within 0.2–0.6% of the true distance. The heading comes from the IMU; the
+  steering angle with a bicycle model (wheelbase 0.339 m) is the fallback (`use_imu_yaw:=false`).
+- **IMU** (`imu_yaw.py`): the simulator's gyro is per simulated second but messages carry wall time, so the raw gyro
+  overcounts the turn by up to 2×. The adapter uses the change of the IMU orientation instead, which does not depend
+  on time. p90 error over 10 s in a live race at full simulator speed, before → after: `/odom` heading 4.7° → 0.03°
+  and position 78 → 26 cm; EKF heading 6.3° → 0.5° and position 96 → 28 cm. SynPF's own error did not change.
+  **The simulator's IMU orientation is exact** (equal to the true heading, no noise or drift). The IROS 2026 guide
+  lists the IMU as an allowed input, but a real IMU drifts, so do not expect these numbers on the car.
 - **SynPF** (2000 particles, 21 boxed beams, range_libc lookup table, TUM motion model):
   - publishes `map→odom`, so the adapter alone owns `odom→base_link`;
   - relocalizes over the whole track (about 97k candidate poses in about 60 ms), with priors: a window along
@@ -112,7 +119,7 @@ In the simulator, `demo.sh slam` does all of this by itself. Testing configs on 
 
 | | AutoDRIVE (`sim:=true sim_type:=autodrive`) | Real car |
 |---|---|---|
-| EKF | `config/ekf_autodrive.yaml` (IMU off, vx + yaw rate, 50 Hz) | `config/ekf.yaml` (upstream: IMU on, 15 Hz); with SynPF: 50 Hz and `publish_tf: true` |
+| EKF | `config/ekf_autodrive.yaml` (vx + yaw rate from `/odom`, yaw + yaw rate from the IMU, 50 Hz) | `config/ekf.yaml` (upstream: IMU on, 15 Hz); with SynPF: 50 Hz and `publish_tf: true` |
 | Cartographer | `stack_master/config/AUTODRIVE/f110_2d_loc.lua` (publishes `map→odom`) | `NUC2/slam/f110_2d_loc.lua` (upstream, publishes `map→base_link`) |
 | SynPF | `synpf/config/synpf_params.yaml` (odometry `/odom` from the adapter) | `synpf_params_car.yaml` (odometry `/early_fusion/odom`) |
 | `odom→base_link` | AutoDRIVE adapter | EKF, only with `loc_algorithm:=synpf` |
@@ -170,9 +177,9 @@ The full history is in [`docs/WORK_SUMMARY.md`](docs/WORK_SUMMARY.md).
 Ordered by expected value:
 
 1. **Simulator time.** The bridge stamps every message with wall time, while the simulator runs at a variable
-   real-time factor (0.5–1.0). That is why the IMU is off: integrated gyro heading came out 0.9–1.8× the truth.
-   Publishing sim time (`/clock` plus `use_sim_time`) would let the EKF fuse the IMU again and make all rates
-   consistent.
+   real-time factor (0.5–1.0). The IMU heading and yaw rate are corrected for this in the adapter, but IMU
+   accelerations are not, and speeds still change with the simulator's speed. Publishing sim time (`/clock` plus
+   `use_sim_time`) would make everything consistent.
 2. **Real-car trial.** The configs are split and TF ownership is handled (see "Simulator vs real car"),
    but nothing has run on hardware yet. Follow [`docs/REAL_CAR_PLAN.md`](docs/REAL_CAR_PLAN.md): bag replay, shadow mode,
    slow laps, speed ramp. Check the `vesc.yaml` wheelbase (0.25 m) against the chassis first, and the EKF process
