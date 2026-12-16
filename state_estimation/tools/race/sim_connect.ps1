@@ -15,6 +15,9 @@ public class SC {
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out PT p);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc, int x, int y);
   public struct R { public int L, T, Ri, B; } public struct PT { public int X, Y; } }
 '@
 # Work in physical pixels: with display scaling (150% here) a DPI-unaware process gets virtualized
@@ -34,6 +37,23 @@ function Click([double]$fx, [double]$fy) {
   [SC]::SetCursorPos($pt.X, $pt.Y) | Out-Null; Start-Sleep -Milliseconds 150
   [SC]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80
   [SC]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 250
+}
+function IsWhite([double]$fx, [double]$fy) {
+  $pt = New-Object SC+PT; $pt.X = [int]($r.Ri * $fx); $pt.Y = [int]($r.B * $fy)
+  [SC]::ClientToScreen($h, [ref]$pt) | Out-Null
+  $dc = [SC]::GetDC([IntPtr]::Zero); $c = [SC]::GetPixel($dc, $pt.X, $pt.Y); [SC]::ReleaseDC([IntPtr]::Zero, $dc) | Out-Null
+  (($c -band 255) -gt 240) -and ((($c -shr 8) -band 255) -gt 240) -and ((($c -shr 16) -band 255) -gt 240)
+}
+# The menu panel starts closed on a fresh simulator. Open = both input boxes white, the gap between them not.
+function PanelOpen { (IsWhite 0.170 0.172) -and (IsWhite 0.170 0.287) -and -not (IsWhite 0.170 0.215) }
+if (-not (PanelOpen)) {
+  Click 0.041 0.041                                  # the menu button, top left
+  foreach ($i in 1..15) { if (PanelOpen) { break }; Start-Sleep -Milliseconds 200 }
+  if (-not (PanelOpen)) {
+    [SC]::SetCursorPos($old.X, $old.Y) | Out-Null; [SC]::SetForegroundWindow($prev) | Out-Null
+    'menu panel not visible (simulator still loading, covered, or screen locked)'; exit 1
+  }
+  'opened the menu panel'
 }
 Click 0.100 0.172; [System.Windows.Forms.SendKeys]::SendWait('^a'); [System.Windows.Forms.SendKeys]::SendWait($Ip); Start-Sleep -Milliseconds 200
 Click 0.100 0.287; [System.Windows.Forms.SendKeys]::SendWait('^a'); [System.Windows.Forms.SendKeys]::SendWait("$Port"); Start-Sleep -Milliseconds 200
